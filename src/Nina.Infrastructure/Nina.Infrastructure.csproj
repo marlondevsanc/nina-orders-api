@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Nina.Application\Nina.Application.csproj" />
+    <ProjectReference Include="..\Nina.Domain\Nina.Domain.csproj" />
+  </ItemGroup>
+
+</Project>
