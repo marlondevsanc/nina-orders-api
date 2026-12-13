@@ -11,8 +11,13 @@ public class PaymentTests
 
     private static readonly Guid OperatorId = Guid.Parse("11111111-1111-1111-1111-111111111111");
 
+    private static readonly Guid AdminId = Guid.Parse("22222222-2222-2222-2222-222222222222");
+
     private static readonly DateTimeOffset PaidAt =
         new(2026, 12, 5, 14, 0, 0, TimeSpan.Zero);
+
+    private static readonly DateTimeOffset VoidedAt =
+        new(2026, 12, 5, 16, 30, 0, TimeSpan.Zero);
 
     private static Payment NewPayment(Money? amount = null, string? reference = "REF-001") =>
         Payment.Create(OrderId, amount ?? 500m, PaymentMethod.Efectivo, PaidAt, reference, OperatorId);
@@ -30,6 +35,8 @@ public class PaymentTests
         payment.IsVoided.ShouldBeFalse();
         payment.Reference.ShouldBe("REF-001");
         payment.VoidReason.ShouldBeNull();
+        payment.VoidedAt.ShouldBeNull();
+        payment.VoidedBy.ShouldBeNull();
         payment.RefundedTotal.IsZero.ShouldBeTrue();
         payment.Refunds.ShouldBeEmpty();
         payment.CreatedBy.ShouldBe(OperatorId);
@@ -101,16 +108,24 @@ public class PaymentTests
     }
 
     [Fact]
-    public void Void_marks_the_payment_and_keeps_the_row_for_audit()
+    public void Void_records_full_traceability_and_keeps_the_row_for_audit()
     {
         var payment = NewPayment();
 
-        payment.Void("Monto capturado dos veces");
+        payment.Void(VoidedAt, AdminId, "Monto capturado dos veces");
 
         payment.IsVoided.ShouldBeTrue();
+        payment.VoidedAt.ShouldBe(VoidedAt);
+        payment.VoidedAt!.Value.Offset.ShouldBe(TimeSpan.Zero);
+        payment.VoidedBy.ShouldBe(AdminId);
         payment.VoidReason.ShouldBe("Monto capturado dos veces");
         payment.Amount.Amount.ShouldBe(500.00m);
+        payment.PaidAt.ShouldBe(PaidAt);
+        payment.Method.ShouldBe(PaymentMethod.Efectivo);
+        payment.CreatedBy.ShouldBe(OperatorId);
+        payment.Reference.ShouldBe("REF-001");
         payment.RefundedTotal.IsZero.ShouldBeTrue();
+        payment.Refunds.ShouldBeEmpty();
         payment.RowVersion.ShouldBe(1);
     }
 
@@ -118,28 +133,83 @@ public class PaymentTests
     public void Void_twice_throws()
     {
         var payment = NewPayment();
-        payment.Void("Motivo");
+        payment.Void(VoidedAt, AdminId, "Motivo");
 
         var exception = Should.Throw<PaymentRuleException>(() =>
         {
-            payment.Void("Otro motivo");
+            payment.Void(VoidedAt.AddHours(1), AdminId, "Otro motivo");
         });
 
         exception.Code.ShouldBe("payment.already_voided");
         payment.VoidReason.ShouldBe("Motivo");
+        payment.VoidedAt.ShouldBe(VoidedAt);
+        payment.VoidedBy.ShouldBe(AdminId);
+        payment.RowVersion.ShouldBe(1);
     }
 
-    [Fact]
-    public void Void_without_reason_throws()
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("   ")]
+    public void Void_requires_a_non_empty_reason(string? reason)
     {
         var payment = NewPayment();
 
         var exception = Should.Throw<DomainValidationException>(() =>
         {
-            payment.Void("   ");
+            payment.Void(VoidedAt, AdminId, reason!);
         });
 
         exception.Code.ShouldBe("payment.void_reason_required");
+        payment.IsVoided.ShouldBeFalse();
+        payment.VoidedAt.ShouldBeNull();
+        payment.VoidedBy.ShouldBeNull();
+        payment.RowVersion.ShouldBe(0);
+    }
+
+    [Fact]
+    public void Void_rejects_empty_user_id()
+    {
+        var payment = NewPayment();
+
+        var exception = Should.Throw<DomainValidationException>(() =>
+        {
+            payment.Void(VoidedAt, Guid.Empty, "Motivo");
+        });
+
+        exception.Code.ShouldBe("payment.voided_by_required");
+        payment.IsVoided.ShouldBeFalse();
+        payment.RowVersion.ShouldBe(0);
+    }
+
+    [Fact]
+    public void Void_rejects_date_that_is_not_utc()
+    {
+        var payment = NewPayment();
+        var localLike = new DateTimeOffset(2026, 12, 5, 10, 30, 0, TimeSpan.FromHours(-6));
+
+        var exception = Should.Throw<DomainValidationException>(() =>
+        {
+            payment.Void(localLike, AdminId, "Motivo");
+        });
+
+        exception.Code.ShouldBe("payment.voided_at_invalid");
+        payment.IsVoided.ShouldBeFalse();
+        payment.VoidedAt.ShouldBeNull();
+        payment.RowVersion.ShouldBe(0);
+    }
+
+    [Fact]
+    public void Void_rejects_default_date()
+    {
+        var payment = NewPayment();
+
+        var exception = Should.Throw<DomainValidationException>(() =>
+        {
+            payment.Void(default, AdminId, "Motivo");
+        });
+
+        exception.Code.ShouldBe("payment.voided_at_invalid");
         payment.IsVoided.ShouldBeFalse();
     }
 
@@ -147,26 +217,28 @@ public class PaymentTests
     public void Void_payment_with_refunds_is_rejected()
     {
         var payment = NewPayment(100m);
-        payment.RegisterRefund(40m, PaidAt, "Producto equivocado", OperatorId);
+        payment.RegisterRefund(40m, PaidAt, "Producto equivocado", AdminId);
 
         var exception = Should.Throw<PaymentRuleException>(() =>
         {
-            payment.Void("Motivo");
+            payment.Void(VoidedAt, AdminId, "Motivo");
         });
 
         exception.Code.ShouldBe("payment.has_refunds");
         payment.IsVoided.ShouldBeFalse();
+        payment.VoidedAt.ShouldBeNull();
+        payment.VoidedBy.ShouldBeNull();
     }
 
     [Fact]
     public void Void_after_full_refund_is_also_rejected()
     {
         var payment = NewPayment(100m);
-        payment.RegisterRefund(100m, PaidAt, "Devolución total", OperatorId);
+        payment.RegisterRefund(100m, PaidAt, "Devolución total", AdminId);
 
         var exception = Should.Throw<PaymentRuleException>(() =>
         {
-            payment.Void("Motivo");
+            payment.Void(VoidedAt, AdminId, "Motivo");
         });
 
         exception.Code.ShouldBe("payment.has_refunds");

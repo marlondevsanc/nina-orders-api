@@ -31,6 +31,12 @@ public class Payment
     /// <summary>Motivo de anulación; requerido cuando <see cref="IsVoided"/> es verdadero (§7.1).</summary>
     public string? VoidReason { get; private set; }
 
+    /// <summary>Fecha y hora UTC en que se anuló el pago; requerida junto con la anulación (§5.4).</summary>
+    public DateTimeOffset? VoidedAt { get; private set; }
+
+    /// <summary>Identificador del usuario que anuló el pago; requerido junto con la anulación (§5.4).</summary>
+    public Guid? VoidedBy { get; private set; }
+
     /// <summary>Suma de devoluciones del pago; siempre ≤ <see cref="Amount"/> (invariante §18.4).</summary>
     public Money RefundedTotal { get; private set; }
 
@@ -81,10 +87,12 @@ public class Payment
     }
 
     /// <summary>
-    /// Anulación de un pago incorrecto (§5.4): conserva la fila y el motivo; el monto deja
-    /// de contar en cobros y en el estado del pago. Rechazada si el pago ya tiene devoluciones (§18.5).
+    /// Anulación de un pago incorrecto (§5.4): conserva la fila, el importe original y el
+    /// registro completo; el monto deja de contar en cobros y en el estado del pago.
+    /// Trazabilidad obligatoria: <paramref name="voidedAt"/> (UTC), <paramref name="voidedBy"/> y
+    /// <paramref name="reason"/>. Rechazada si el pago ya está anulado o si tiene devoluciones (§18.5).
     /// </summary>
-    public void Void(string reason)
+    public void Void(DateTimeOffset voidedAt, Guid voidedBy, string reason)
     {
         if (IsVoided)
         {
@@ -100,9 +108,20 @@ public class Payment
                 $"El pago {Id} tiene devoluciones asociadas y no puede anularse.");
         }
 
+        Guard.RequiredId(voidedBy, "payment.voided_by_required", "voidedBy");
+
+        if (voidedAt == default || voidedAt.Offset != TimeSpan.Zero)
+        {
+            throw new DomainValidationException(
+                "payment.voided_at_invalid",
+                "La fecha de anulación debe ser un instante UTC válido.");
+        }
+
         var normalizedReason = Guard.RequiredText(reason, "payment.void_reason_required", "reason");
 
         IsVoided = true;
+        VoidedAt = voidedAt;
+        VoidedBy = voidedBy;
         VoidReason = normalizedReason;
         RowVersion++;
     }

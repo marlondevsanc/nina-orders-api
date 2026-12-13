@@ -83,9 +83,19 @@ public class Order
                 "El pedido debe tener al menos una línea.");
         }
 
+        // Todas las líneas se validan y construyen ANTES de instanciar el agregado:
+        // si alguna es rechazada (producto inactivo, cantidad inválida, …) no existe
+        // un pedido parcialmente construido.
+        var orderId = Guid.NewGuid();
+        var builtLines = new List<OrderLine>(inputs.Count);
+        foreach (var input in inputs)
+        {
+            builtLines.Add(OrderLine.Create(orderId, input.Product, input.Quantity));
+        }
+
         var order = new Order
         {
-            Id = Guid.NewGuid(),
+            Id = orderId,
             OrderNumber = number,
             ClientId = owner.Id,
             ClientNameSnapshot = owner.Name,
@@ -98,10 +108,7 @@ public class Order
             RowVersion = 0,
         };
 
-        foreach (var input in inputs)
-        {
-            order._lines.Add(OrderLine.Create(order.Id, input.Product, input.Quantity));
-        }
+        order._lines.AddRange(builtLines);
 
         order.Total = OrderCalculator.ComputeTotal(order._lines.Select(line => line.Subtotal));
         order.PaymentStatus = PaymentStatusResolver.Resolve(order.Total, Money.Zero, Money.Zero);
@@ -142,8 +149,13 @@ public class Order
         ChangeStatus(OrderStatus.Cancelado, changedAt, changedBy, reason);
 
     /// <summary>
-    /// Valida un nuevo pago contra el saldo pendiente (§5.4 regla 7, §5.5, D-04(a) por defecto).
-    /// Los pagos activos y devoluciones los calcula la capa Application en la misma transacción (§5.7).
+    /// Valida un nuevo pago (§5.4 regla 7, §5.5). Los pagos activos y devoluciones los
+    /// calcula la capa Application en la misma transacción (§5.7).
+    /// <para>
+    /// <b>D-04 aprobado:</b> los sobrepagos <b>no</b> se bloquean — un pago que exceda el
+    /// total del pedido se acepta y el excedente queda representado en el modelo financiero
+    /// (<see cref="GetExcedente"/> / estado <c>Excedente</c>).
+    /// </para>
     /// </summary>
     public void EnsureCanRegisterPayment(Money amount, Money activePayments, Money refunds)
     {
@@ -161,14 +173,6 @@ public class Order
             throw new DomainValidationException(
                 "payment.amount_not_positive",
                 "El monto del pago debe ser mayor que cero.");
-        }
-
-        var balance = PaymentStatusResolver.ComputeSaldoPendiente(Total, activePayments, refunds);
-        if (amount > balance)
-        {
-            throw new PaymentRuleException(
-                "payment.exceeds_pending_balance",
-                $"El pago de {amount} excede el saldo pendiente de {balance} del pedido {OrderNumber}.");
         }
     }
 
@@ -188,6 +192,16 @@ public class Order
     {
         ValidateFinancialInputs(activePayments, refunds);
         return PaymentStatusResolver.ComputeSaldoPendiente(Total, activePayments, refunds);
+    }
+
+    /// <summary>
+    /// Excedente (sobrepago) de este pedido (D-04, §18.1):
+    /// <c>excedente = max(0, pagos_activos − devoluciones − total)</c>. Nunca negativo.
+    /// </summary>
+    public Money GetExcedente(Money activePayments, Money refunds)
+    {
+        ValidateFinancialInputs(activePayments, refunds);
+        return PaymentStatusResolver.ComputeExcedente(Total, activePayments, refunds);
     }
 
     private static void ValidateFinancialInputs(Money activePayments, Money refunds)

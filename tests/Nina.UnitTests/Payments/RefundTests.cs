@@ -85,18 +85,22 @@ public class RefundTests
         payment.RefundedTotal.IsZero.ShouldBeTrue();
     }
 
-    [Fact]
-    public void RegisterRefund_requires_a_reason()
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("  ")]
+    public void RegisterRefund_requires_a_reason(string? reason)
     {
         var payment = NewPayment();
 
         var exception = Should.Throw<DomainValidationException>(() =>
         {
-            payment.RegisterRefund(10m, PaidAt, "  ", AdminId);
+            payment.RegisterRefund(10m, PaidAt, reason!, AdminId);
         });
 
         exception.Code.ShouldBe("refund.reason_required");
         payment.Refunds.ShouldBeEmpty();
+        payment.RefundedTotal.IsZero.ShouldBeTrue();
     }
 
     [Fact]
@@ -116,7 +120,7 @@ public class RefundTests
     public void Refund_on_voided_payment_is_rejected()
     {
         var payment = NewPayment();
-        payment.Void("Registro incorrecto");
+        payment.Void(PaidAt, AdminId, "Registro incorrecto");
 
         var exception = Should.Throw<RefundRuleException>(() =>
         {
@@ -124,6 +128,46 @@ public class RefundTests
         });
 
         exception.Code.ShouldBe("refund.on_voided_payment");
+    }
+
+    [Fact]
+    public void Refund_on_active_order_is_allowed_and_keeps_the_order_status_D16ii()
+    {
+        var order = CreateOrder();
+        var payment = NewPayment(300m);
+        order.ChangeStatus(OrderStatus.Confirmado, PaidAt, OperatorId);
+        order.ChangeStatus(OrderStatus.EnPreparacion, PaidAt, OperatorId);
+        order.ChangeStatus(OrderStatus.EnReparto, PaidAt, OperatorId);
+        order.ChangeStatus(OrderStatus.Entregado, PaidAt, OperatorId);
+
+        Should.NotThrow(() =>
+        {
+            payment.RegisterRefund(100m, PaidAt, "Producto dañado en la entrega", AdminId);
+        });
+
+        payment.RefundedTotal.Amount.ShouldBe(100.00m);
+        order.Status.ShouldBe(OrderStatus.Entregado);
+
+        order.ApplyFinancialUpdate(300m, 100m);
+        order.PaymentStatus.ShouldBe(PaymentStatus.Parcial);
+        order.GetSaldoPendiente(300m, 100m).Amount.ShouldBe(100.00m);
+    }
+
+    [Fact]
+    public void Refund_does_not_modify_the_original_payment_record()
+    {
+        var payment = NewPayment(100m);
+
+        payment.RegisterRefund(40m, PaidAt, "Ajuste parcial", AdminId);
+
+        payment.Amount.Amount.ShouldBe(100.00m);
+        payment.IsVoided.ShouldBeFalse();
+        payment.VoidReason.ShouldBeNull();
+        payment.VoidedAt.ShouldBeNull();
+        payment.VoidedBy.ShouldBeNull();
+        payment.PaidAt.ShouldBe(PaidAt);
+        payment.CreatedBy.ShouldBe(OperatorId);
+        payment.Refunds.Single().PaymentId.ShouldBe(payment.Id);
     }
 
     [Fact]
@@ -149,9 +193,11 @@ public class RefundTests
         var payment = NewPayment(300m);
         order.Cancel(PaidAt, AdminId, "Cliente canceló");
 
-        Should.NotThrow(() => payment.Void("Pago registrado por error"));
+        Should.NotThrow(() => payment.Void(PaidAt, AdminId, "Pago registrado por error"));
 
         payment.IsVoided.ShouldBeTrue();
+        payment.VoidedBy.ShouldBe(AdminId);
+        payment.VoidedAt.ShouldBe(PaidAt);
     }
 
     [Fact]

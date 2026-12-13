@@ -41,6 +41,8 @@ public class OrderLine
                 "La cantidad de la línea debe ser mayor que cero.");
         }
 
+        product.EnsureUsableForNewOrder();
+
         return new OrderLine
         {
             Id = Guid.NewGuid(),

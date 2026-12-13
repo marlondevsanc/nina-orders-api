@@ -18,6 +18,26 @@ jobs:
         with:
           dotnet-version: 10.0.x
 
+      - name: Verify .NET security versions
+        run: |
+          set -euo pipefail
+          dotnet --info
+          dotnet --list-runtimes
+          required="10.0.16"
+          for runtime in Microsoft.NETCore.App Microsoft.AspNetCore.App; do
+            version="$(dotnet --list-runtimes | awk -v r="$runtime" '$1 == r && $2 ~ /^10\./ {print $2}' | sort -V | tail -n1)"
+            if [ -z "$version" ]; then
+              echo "::error::No ${runtime} 10.x installation found on the runner"
+              exit 1
+            fi
+            lowest="$(printf '%s\n' "$required" "$version" | sort -V | head -n1)"
+            if [ "$lowest" != "$required" ]; then
+              echo "::error::${runtime} ${version} is below the security floor ${required} (CVE-2026-128145 / CVE-2026-136570)"
+              exit 1
+            fi
+            echo "${runtime} ${version} >= ${required} OK"
+          done
+
       - name: Restore
         run: dotnet restore Nina.sln
 

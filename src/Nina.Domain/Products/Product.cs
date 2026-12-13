@@ -59,6 +59,20 @@ public class Product
 
     public void Activate() => IsActive = true;
 
+    /// <summary>
+    /// Regla FASE 3.1: un producto inactivo no puede incorporarse a un pedido nuevo.
+    /// Los pedidos existentes conservan sus snapshots aunque el producto se desactive después (§5.2).
+    /// </summary>
+    public void EnsureUsableForNewOrder()
+    {
+        if (!IsActive)
+        {
+            throw new OrderRuleException(
+                "product.inactive",
+                $"El producto '{Name}' está inactivo y no puede usarse en pedidos nuevos.");
+        }
+    }
+
     private static string? Normalize(string? value) =>
         string.IsNullOrWhiteSpace(value) ? null : value.Trim();
 }

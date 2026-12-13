@@ -14,7 +14,7 @@ public static class PaymentStatusResolver
 
     /// <summary>
     /// Evaluación ordenada Excedente → Pagado → Parcial → SinPago; gana la primera que se cumpla (§19.3).
-    /// Con <c>total = 0</c> y <c>cobro_neto = 0</c> el resultado es Pagado (estado de pedidos gratuitos, D-18(a)).
+    /// Con <c>total = 0</c> y <c>cobro_neto = 0</c> el resultado es Pagado (pedidos con total C$0, D-18 opción A).
     /// </summary>
     public static PaymentStatus Resolve(Money total, Money activePayments, Money refunds)
     {
@@ -41,7 +41,10 @@ public static class PaymentStatusResolver
     public static Money ComputeSaldoPendiente(Money total, Money activePayments, Money refunds) =>
         Money.Max(Money.Zero, total - activePayments + refunds);
 
-    /// <summary><c>excedente = max(0, cobro_neto − total)</c> (§18.1; solo existe con D-04(b/c) aprobado).</summary>
+    /// <summary>
+    /// Excedente (sobrepago) con D-04 aprobado (los sobrepagos no se bloquean):
+    /// <c>excedente = max(0, pagos_activos − devoluciones − total)</c> = <c>max(0, cobro_neto − total)</c> (§18.1).
+    /// </summary>
     public static Money ComputeExcedente(Money total, Money activePayments, Money refunds)
     {
         var netCharge = ComputeCobroNeto(activePayments, refunds);

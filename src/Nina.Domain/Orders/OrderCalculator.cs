@@ -31,6 +31,13 @@ public static class OrderCalculator
             total += subtotal;
         }
 
+        if (total.IsNegative)
+        {
+            throw new DomainValidationException(
+                "order.total_negative",
+                "El total del pedido no puede ser negativo.");
+        }
+
         return total;
     }
 }

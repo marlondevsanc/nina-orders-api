@@ -168,6 +168,53 @@ public class OrderCreationTests
     }
 
     [Fact]
+    public void Create_with_inactive_product_throws()
+    {
+        var product = NewProduct();
+        product.Deactivate();
+
+        var exception = Should.Throw<OrderRuleException>(() =>
+        {
+            CreateOrder(lines: [new OrderLineInput(product, 2)]);
+        });
+
+        exception.Code.ShouldBe("product.inactive");
+    }
+
+    [Fact]
+    public void Create_with_mixed_active_and_inactive_products_rejects_the_whole_order()
+    {
+        var active = NewProduct("Arroz", 200m);
+        var inactive = NewProduct("Jugo", 45.5m);
+        inactive.Deactivate();
+
+        var exception = Should.Throw<OrderRuleException>(() =>
+        {
+            CreateOrder(lines:
+            [
+                new OrderLineInput(active, 1),
+                new OrderLineInput(inactive, 2),
+            ]);
+        });
+
+        exception.Code.ShouldBe("product.inactive");
+    }
+
+    [Fact]
+    public void Create_with_inactive_product_still_allows_active_products_on_a_new_order()
+    {
+        var inactive = NewProduct();
+        inactive.Deactivate();
+
+        Should.Throw<OrderRuleException>(() => CreateOrder(lines: [new OrderLineInput(inactive, 1)]));
+
+        var order = CreateOrder(lines: [new OrderLineInput(NewProduct("Arroz", 200m), 1)]);
+
+        order.Lines.Count.ShouldBe(1);
+        order.Total.Amount.ShouldBe(200.00m);
+    }
+
+    [Fact]
     public void Create_with_null_order_number_throws()
     {
         var exception = Should.Throw<DomainValidationException>(() =>
@@ -203,6 +250,41 @@ public class OrderCreationTests
 
         order.Total.IsZero.ShouldBeTrue();
         order.Lines.Single().Subtotal.IsZero.ShouldBeTrue();
+    }
+
+    [Fact]
+    public void Zero_total_order_is_financially_Paid_without_any_payment_D18()
+    {
+        var order = CreateOrder(lines: [new OrderLineInput(NewProduct("Regalo", 0m), 1)]);
+
+        order.PaymentStatus.ShouldBe(PaymentStatus.Pagado);
+        order.GetSaldoPendiente(Money.Zero, Money.Zero).IsZero.ShouldBeTrue();
+        order.GetExcedente(Money.Zero, Money.Zero).IsZero.ShouldBeTrue();
+
+        order.ApplyFinancialUpdate(Money.Zero, Money.Zero);
+
+        order.PaymentStatus.ShouldBe(PaymentStatus.Pagado);
+        order.GetSaldoPendiente(Money.Zero, Money.Zero).IsZero.ShouldBeTrue();
+        order.RowVersion.ShouldBe(1);
+    }
+
+    [Fact]
+    public void Later_product_deactivation_keeps_existing_order_untouched_and_queryable()
+    {
+        var product = NewProduct("Pollo asado", 150m);
+        var order = CreateOrder(lines: [new OrderLineInput(product, 2)]);
+
+        product.Deactivate();
+
+        product.IsActive.ShouldBeFalse();
+        order.Lines.Count.ShouldBe(1);
+        order.Lines[0].ProductName.ShouldBe("Pollo asado");
+        order.Lines[0].UnitPrice.Amount.ShouldBe(150.00m);
+        order.Total.Amount.ShouldBe(300.00m);
+        order.PaymentStatus.ShouldBe(PaymentStatus.SinPago);
+
+        Should.NotThrow(() => order.GetSaldoPendiente(Money.Zero, Money.Zero));
+        order.GetSaldoPendiente(Money.Zero, Money.Zero).Amount.ShouldBe(300.00m);
     }
 
     [Fact]
