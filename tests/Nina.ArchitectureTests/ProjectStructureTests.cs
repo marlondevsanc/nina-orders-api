@@ -77,6 +77,15 @@ public class ProjectStructureTests
     }
 
     [Fact]
+    public void InfrastructureTests_reference_Domain_and_Infrastructure_with_the_same_test_packages()
+    {
+        ProjectReferences("tests/Nina.InfrastructureTests/Nina.InfrastructureTests.csproj")
+            .ShouldBe(new[] { "Nina.Domain", "Nina.Infrastructure" });
+        PackageReferences("tests/Nina.InfrastructureTests/Nina.InfrastructureTests.csproj")
+            .ShouldBe(new[] { "Shouldly", "xunit.v3" });
+    }
+
+    [Fact]
     public void IntegrationTests_reference_Api()
     {
         ProjectReferences("tests/Nina.IntegrationTests/Nina.IntegrationTests.csproj")
@@ -102,6 +111,7 @@ public class ProjectStructureTests
             "tests/Nina.UnitTests/Nina.UnitTests.csproj",
             "tests/Nina.IntegrationTests/Nina.IntegrationTests.csproj",
             "tests/Nina.ArchitectureTests/Nina.ArchitectureTests.csproj",
+            "tests/Nina.InfrastructureTests/Nina.InfrastructureTests.csproj",
         ];
 
         foreach (var project in projects)
@@ -115,6 +125,45 @@ public class ProjectStructureTests
     {
         PackageReferences("src/Nina.Api/Nina.Api.csproj")
             .ShouldBe(new[] { "Microsoft.AspNetCore.OpenApi", "Serilog.AspNetCore", "Swashbuckle.AspNetCore.SwaggerUI" });
+    }
+
+    [Fact]
+    public void EF_Core_and_Npgsql_packages_are_only_referenced_by_Infrastructure()
+    {
+        string[] nonInfrastructureProjects =
+        [
+            "src/Nina.Domain/Nina.Domain.csproj",
+            "src/Nina.Application/Nina.Application.csproj",
+            "src/Nina.Api/Nina.Api.csproj",
+        ];
+
+        foreach (var project in nonInfrastructureProjects)
+        {
+            var hasPersistencePackages = PackageReferences(project).Any(package =>
+                package.StartsWith("Microsoft.EntityFrameworkCore", StringComparison.Ordinal) ||
+                package.StartsWith("Npgsql", StringComparison.Ordinal));
+
+            hasPersistencePackages.ShouldBeFalse($"el proyecto {project} no debe referenciar EF Core ni Npgsql");
+        }
+    }
+
+    [Fact]
+    public void Infrastructure_references_exactly_EF_Core_Design_and_Npgsql_with_Design_private()
+    {
+        const string projectPath = "src/Nina.Infrastructure/Nina.Infrastructure.csproj";
+
+        PackageReferences(projectPath).ShouldBe(new[]
+        {
+            "Microsoft.EntityFrameworkCore",
+            "Microsoft.EntityFrameworkCore.Design",
+            "Npgsql.EntityFrameworkCore.PostgreSQL",
+        });
+
+        var designReference = LoadProject(projectPath)
+            .Descendants("PackageReference")
+            .Single(element => element.Attribute("Include")?.Value == "Microsoft.EntityFrameworkCore.Design");
+
+        designReference.Attribute("PrivateAssets")?.Value.ShouldBe("all");
     }
 
     [Fact]

@@ -3,6 +3,7 @@ using Mediator;
 using Nina.Application.Abstractions;
 using Nina.Application.Common.Abstractions;
 using Nina.Application.Common.Exceptions;
+using Nina.Application.Common.Time;
 using Nina.Application.Common.Validation;
 using Nina.Application.Orders.Commands;
 using Nina.Application.Orders.Dtos;
@@ -42,8 +43,9 @@ public sealed class CreateOrderHandler(
                 $"No existen los productos: {string.Join(", ", missing)}.");
         }
 
+        var now = clock.UtcNow;
         var sequence = await orders.GetNextOrderNumberSequenceAsync(cancellationToken);
-        var orderNumber = OrderNumber.ForSequence(clock.UtcNow.Year, sequence);
+        var orderNumber = OrderNumber.ForSequence(BusinessTimeZone.GetYear(now), sequence);
 
         var inputs = command.Lines.Select(line => new OrderLineInput(loaded[line.ProductId], line.Quantity));
 
@@ -51,7 +53,7 @@ public sealed class CreateOrderHandler(
             orderNumber,
             client,
             command.DeliveryAddress,
-            clock.UtcNow,
+            now,
             command.ScheduledDeliveryAt,
             currentUser.UserId,
             inputs);

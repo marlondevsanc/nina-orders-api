@@ -6,14 +6,14 @@ namespace Nina.Application.Common.Exceptions;
 /// Base de las excepciones de Application. Junto con las excepciones de dominio
 /// (<c>DomainException</c>) define la taxonomía de errores que FASE 5 mapea a HTTP:
 /// validación → 400, credenciales/sin sesión → 401, autorización (rol) → 403,
-/// no encontrado → 404, dominio → 409/422.
+/// no encontrado → 404, dominio → 409/422, conflicto de concurrencia → 409.
 /// </summary>
 public abstract class AppException : Exception
 {
     public string Code { get; }
 
-    protected AppException(string code, string message)
-        : base(message)
+    protected AppException(string code, string message, Exception? innerException = null)
+        : base(message, innerException)
     {
         Code = code;
     }
@@ -64,4 +64,16 @@ public sealed class ValidationException : AppException
         errors.Count == 0
             ? "La solicitud contiene datos inválidos."
             : string.Join(" ", errors.Select(error => error.Message));
+}
+
+/// <summary>
+/// Conflicto de concurrencia optimista (<c>RowVersion</c>): la operación se intentó sobre
+/// una versión que otra transacción ya modificó. La API lo traducirá a HTTP 409.
+/// </summary>
+public sealed class ConcurrencyException : AppException
+{
+    public ConcurrencyException(string code, string message, Exception? innerException = null)
+        : base(code, message, innerException)
+    {
+    }
 }
